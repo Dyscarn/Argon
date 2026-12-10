@@ -2,7 +2,7 @@ use anyhow::{bail, Result};
 use clap::Parser;
 use colored::Colorize;
 use log::{debug, info};
-use roblox_install::RobloxStudio;
+use rbx_install::RobloxStudio;
 use std::{fs, path::PathBuf, process};
 
 use crate::{

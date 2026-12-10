@@ -4,6 +4,8 @@ use crossbeam_channel::{select, Sender};
 use log::{debug, error, info, trace, warn};
 use serde::Deserialize;
 use std::{
+	collections::HashMap,
+	path::PathBuf,
 	sync::{Arc, Mutex},
 	thread::Builder,
 };
@@ -54,7 +56,14 @@ impl Processor {
 				loop {
 					select! {
 						recv(vfs_receiver) -> event => {
-							handler.on_vfs_event(event?);
+							// Drain all pending VFS events and process them as a batch,
+							// deduping by path so each unique path is resynced once.
+							let mut events = vec![event?];
+							while let Ok(event) = vfs_receiver.try_recv() {
+								events.push(event);
+							}
+
+							handler.on_vfs_batch(events)?;
 						}
 						recv(client_receiver) -> request => {
 							vfs.pause();
@@ -83,93 +92,113 @@ struct Handler {
 
 impl Handler {
 	#[profiling::function]
-	fn on_vfs_event(&self, event: VfsEvent) {
+	fn on_vfs_batch(&self, events: Vec<VfsEvent>) -> Result<()> {
 		profiling::start_frame!();
 
-		trace!("Received VFS event: {event:?}");
+		trace!("Received VFS batch: {} events", events.len());
+
+		// Dedupe by path, keeping the last event per path so each unique
+		// path is resynced exactly once regardless of how many fs events
+		// it produced.
+		let mut by_path: HashMap<PathBuf, VfsEvent> = HashMap::with_capacity(events.len());
+		for event in events {
+			let path = event.path().to_owned();
+			by_path.insert(path, event);
+		}
+
+		let project_path = {
+			let project = lock!(self.project);
+			project.path.clone()
+		};
 
 		let mut tree = lock!(self.tree);
-		let path = event.path();
+		let mut all_changes = Changes::new();
 
-		let changes = {
+		for (path, _event) in &by_path {
 			if BLACKLISTED_PATHS.iter().any(|blacklisted| path.ends_with(blacklisted)) {
 				trace!("Processing of {path:?} aborted: blacklisted");
-				return;
+				continue;
 			}
 
 			let ids = {
-				let mut current_path = path;
+				let mut current_path = path.to_owned();
 
 				loop {
-					if let Some(ids) = tree.get_ids(current_path) {
+					if let Some(ids) = tree.get_ids(&current_path) {
 						break ids.to_owned();
 					}
 
 					match current_path.parent() {
-						Some(parent) => current_path = parent,
+						Some(parent) => current_path = parent.to_owned(),
 						None => {
 							trace!("No ID found for path {path:?}");
-							return;
+							continue;
 						}
 					}
 				}
 			};
 
-			let mut changes = Changes::new();
-
 			for id in ids {
 				if let Some(processed) = read::process_changes(id, &mut tree, &self.vfs) {
-					changes.extend(processed);
+					all_changes.extend(processed);
 				}
 			}
+		}
 
-			changes
-		};
+		if !all_changes.is_empty() {
+			stats::files_synced(all_changes.total() as u32);
 
-		if !changes.is_empty() {
-			stats::files_synced(changes.total() as u32);
+			drop(tree);
 
-			let result = self.queue.push(server::SyncChanges(changes), None);
+			let total = all_changes.total();
+			let result = self.queue.push(server::SyncChanges(all_changes), None);
 
 			match result {
-				Ok(()) => trace!("Added changes to the queue"),
+				Ok(()) => trace!("Added {} changes to the queue", total),
 				Err(err) => {
 					error!("Failed to add changes to the queue: {err}");
 				}
 			}
 		} else {
-			trace!("No changes detected when processing path: {path:?}");
+			drop(tree);
+			trace!("No changes detected when processing VFS batch");
 		}
 
-		let mut project = lock!(self.project);
+		// Project file handling (rare path)
+		if let Some(event) = by_path.get(&project_path) {
+			let mut project = lock!(self.project);
+			let tree = lock!(self.tree);
 
-		if project.path == path {
-			if let VfsEvent::Write(_) = event {
-				debug!("Project file was modified. Reloading project..");
+			match event {
+				VfsEvent::Write(_) => {
+					debug!("Project file was modified. Reloading project..");
 
-				let old_details = ProjectDetails::from_project(&project, &tree);
+					let old_details = ProjectDetails::from_project(&project, &tree);
 
-				match project.reload() {
-					Ok(project) => {
-						info!("Project reloaded");
+					match project.reload() {
+						Ok(project) => {
+							info!("Project reloaded");
 
-						let details = ProjectDetails::from_project(project, &tree);
+							let details = ProjectDetails::from_project(project, &tree);
 
-						if details == old_details {
-							return;
+							if details != old_details {
+								match self.queue.push(server::SyncDetails(details), None) {
+									Ok(()) => trace!("Project details synced"),
+									Err(err) => warn!("Failed to sync project details: {err}"),
+								}
+							}
 						}
-
-						match self.queue.push(server::SyncDetails(details), None) {
-							Ok(()) => trace!("Project details synced"),
-							Err(err) => warn!("Failed to sync project details: {err}"),
-						}
+						Err(err) => error!("Failed to reload project: {err}"),
 					}
-					Err(err) => error!("Failed to reload project: {err}"),
 				}
-			} else if let VfsEvent::Delete(_) = event {
-				argon_error!("Warning! Top level project file was deleted. This might cause unexpected behavior. Skipping processing of changes!");
+				VfsEvent::Delete(_) => {
+					argon_error!("Warning! Top level project file was deleted. This might cause unexpected behavior. Skipping processing of changes!");
+				}
+				_ => {}
 			}
 		}
+
+		Ok(())
 	}
 
 	#[profiling::function]

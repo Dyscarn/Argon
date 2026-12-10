@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::{
+	collections::HashMap,
 	fmt::Display,
 	path::{Path, PathBuf},
+	sync::Mutex,
 };
 
 use crate::{
@@ -396,7 +398,7 @@ impl SyncbackFilter {
 	}
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct Context {
 	/// Rules that define how files are synced
 	sync_rules: Vec<SyncRule>,
@@ -406,6 +408,29 @@ pub struct Context {
 	syncback_filter: SyncbackFilter,
 	/// Whether to use legacy script context
 	legacy_scripts: bool,
+	/// Cached middleware -> rule index lookup, rebuilt lazily
+	rules_cache: Mutex<Option<HashMap<Middleware, Vec<usize>>>>,
+}
+
+impl Clone for Context {
+	fn clone(&self) -> Self {
+		Self {
+			sync_rules: self.sync_rules.clone(),
+			ignore_rules: self.ignore_rules.clone(),
+			syncback_filter: self.syncback_filter.clone(),
+			legacy_scripts: self.legacy_scripts,
+			rules_cache: Mutex::new(None),
+		}
+	}
+}
+
+impl PartialEq for Context {
+	fn eq(&self, other: &Self) -> bool {
+		self.sync_rules == other.sync_rules
+			&& self.ignore_rules == other.ignore_rules
+			&& self.syncback_filter == other.syncback_filter
+			&& self.legacy_scripts == other.legacy_scripts
+	}
 }
 
 impl Context {
@@ -415,6 +440,7 @@ impl Context {
 			ignore_rules: Vec::new(),
 			syncback_filter: SyncbackFilter::default(),
 			legacy_scripts: true,
+			rules_cache: Mutex::new(None),
 		}
 	}
 
@@ -429,28 +455,55 @@ impl Context {
 	pub fn sync_rules_of_type(&self, middleware: &Middleware, syncback: bool) -> Vec<&SyncRule> {
 		let config = Config::new();
 
-		self.sync_rules()
-			.iter()
-			.filter(|rule| {
-				if let Some(child_pattern) = rule.child_pattern.as_ref() {
-					if child_pattern.as_str().starts_with(".src") && config.rojo_mode && syncback {
-						return false;
-					}
+		// Build a middleware -> rule index cache lazily so we don't filter+collect
+		// the whole rules vec on every call.
+		let mut cache = self.rules_cache.lock().unwrap();
+
+		if cache.is_none() {
+			let mut new_cache: HashMap<Middleware, Vec<usize>> = HashMap::new();
+
+			for (index, rule) in self.sync_rules().iter().enumerate() {
+				let entry = new_cache.entry(rule.middleware.clone()).or_default();
+
+				if !entry.contains(&index) {
+					entry.push(index);
+				}
+			}
+
+			*cache = Some(new_cache);
+		}
+
+		let cache = cache.as_ref().unwrap();
+
+		let Some(indices) = cache.get(middleware) else {
+			return Vec::new();
+		};
+
+		let mut result = Vec::with_capacity(indices.len());
+
+		for &index in indices {
+			let rule = &self.sync_rules()[index];
+
+			if let Some(child_pattern) = rule.child_pattern.as_ref() {
+				if child_pattern.as_str().starts_with(".src") && config.rojo_mode && syncback {
+					continue;
+				}
+			}
+
+			if let Some(pattern) = rule.pattern.as_ref().or(rule.child_pattern.as_ref()) {
+				if pattern.as_str().ends_with(".data.json") && config.rojo_mode && syncback {
+					continue;
 				}
 
-				if let Some(pattern) = rule.pattern.as_ref().or(rule.child_pattern.as_ref()) {
-					if pattern.as_str().ends_with(".data.json") && config.rojo_mode && syncback {
-						return false;
-					}
-
-					if pattern.as_str().ends_with(".luau") && config.lua_extension {
-						return false;
-					}
+				if pattern.as_str().ends_with(".luau") && config.lua_extension {
+					continue;
 				}
+			}
 
-				rule.middleware == *middleware
-			})
-			.collect()
+			result.push(rule);
+		}
+
+		result
 	}
 
 	pub fn ignore_rules(&self) -> &Vec<IgnoreRule> {
@@ -520,6 +573,7 @@ impl Meta {
 			ignore_rules: IgnoreRule::from_globs(project.ignore_globs.clone(), project.workspace_dir.clone()),
 			syncback_filter,
 			legacy_scripts: project.legacy_scripts.unwrap_or(true),
+			rules_cache: Mutex::new(None),
 		};
 
 		Self {

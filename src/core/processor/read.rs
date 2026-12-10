@@ -1,7 +1,7 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use log::{error, trace};
-use rbx_dom_weak::types::Ref;
+use rbx_dom_weak::{Ustr, types::Ref};
 
 use crate::{
 	core::{
@@ -111,26 +111,26 @@ fn process_child_changes(id: Ref, mut snapshot: Snapshot, changes: &mut Changes,
 
 	let mut hydrated = vec![false; snapshot.children.len()];
 
-	// Pair instances and find removed children
-	#[allow(clippy::unnecessary_to_owned)]
+	// Index snapshot children by (name, class) for O(1) lookup
+	let mut child_index: HashMap<(String, Ustr), usize> = HashMap::with_capacity(snapshot.children.len());
+	for (index, child) in snapshot.children.iter().enumerate() {
+		child_index.insert((child.name.clone(), child.class.clone()), index);
+	}
+
 	for child_id in instance.children().to_owned() {
 		let instance = tree.get_instance(child_id).unwrap();
 
-		let snapshot = snapshot.children.iter_mut().enumerate().find(|(index, child)| {
-			if hydrated[*index] {
-				return false;
+		let key = (instance.name.clone(), instance.class.clone());
+
+		if let Some(&index) = child_index.get(&key) {
+			if !hydrated[index] {
+				hydrated[index] = true;
+				snapshot.children[index].set_id(child_id);
+			} else {
+				// Duplicate name+class: remove the extra tree instance
+				tree.remove_instance(child_id);
+				changes.remove(child_id);
 			}
-
-			if child.name == instance.name && child.class == instance.class {
-				hydrated[*index] = true;
-				return true;
-			}
-
-			false
-		});
-
-		if let Some((_, child)) = snapshot {
-			child.set_id(child_id);
 		} else {
 			tree.remove_instance(child_id);
 			changes.remove(child_id);

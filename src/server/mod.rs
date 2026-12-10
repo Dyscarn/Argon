@@ -24,7 +24,7 @@ mod subscribe;
 mod unsubscribe;
 mod write;
 
-#[derive(Debug, Clone, Serialize, FromOne)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromOne)]
 pub enum Message {
 	SyncChanges(SyncChanges),
 	SyncbackChanges(SyncbackChanges),
@@ -39,21 +39,21 @@ impl Message {
 	}
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncChanges(pub Changes);
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncbackChanges();
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncDetails(pub ProjectDetails);
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecuteCode {
 	pub code: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Disconnect {
 	pub message: String,
 }

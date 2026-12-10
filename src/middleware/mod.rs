@@ -41,7 +41,7 @@ pub mod toml;
 pub mod txt;
 pub mod yaml;
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Middleware {
 	Project,
 	InstanceData,

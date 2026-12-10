@@ -1,26 +1,19 @@
-use crossbeam_channel::Receiver;
 use std::{
 	fs,
 	io::{Error, Result},
 	path::{Path, PathBuf},
 };
 
-use super::{debouncer::VfsDebouncer, VfsBackend, VfsEvent};
+use super::{VfsBackend, VfsEvent};
 use crate::config::Config;
 
-pub struct StdBackend {
-	watching: bool,
-	debouncer: VfsDebouncer,
-	watched_paths: Vec<PathBuf>,
-}
+use crossbeam_channel::Receiver;
+
+pub struct StdBackend;
 
 impl StdBackend {
-	pub fn new(watch: bool) -> Self {
-		Self {
-			watching: watch,
-			debouncer: VfsDebouncer::new(),
-			watched_paths: Vec::new(),
-		}
+	pub fn new() -> Self {
+		Self
 	}
 }
 
@@ -62,8 +55,6 @@ impl VfsBackend for StdBackend {
 	}
 
 	fn remove(&mut self, path: &Path) -> Result<()> {
-		self.unwatch(path)?;
-
 		if Config::new().move_to_bin {
 			trash::delete(path).map_err(Error::other)
 		} else if path.is_dir() {
@@ -85,48 +76,22 @@ impl VfsBackend for StdBackend {
 		path.is_file()
 	}
 
-	fn watch(&mut self, path: &Path, recursive: bool) -> Result<()> {
-		let path = path.to_owned();
-
-		if !self.watching || self.watched_paths.iter().any(|p| path.starts_with(p)) {
-			return Ok(());
-		}
-
-		self.debouncer.watch(&path, recursive)?;
-		self.watched_paths.push(path);
-
+	fn watch(&mut self, _path: &Path, _recursive: bool) -> Result<()> {
 		Ok(())
 	}
 
-	fn unwatch(&mut self, path: &Path) -> Result<()> {
-		if !self.watching {
-			return Ok(());
-		}
-
-		let path = path.to_owned();
-
-		self.watched_paths.retain(|p| {
-			let unwatch = p.starts_with(&path);
-
-			if unwatch {
-				self.debouncer.unwatch(p).ok();
-			}
-
-			!unwatch
-		});
-
+	fn unwatch(&mut self, _path: &Path) -> Result<()> {
 		Ok(())
 	}
 
-	fn pause(&mut self) {
-		self.debouncer.pause()
-	}
+	fn pause(&mut self) {}
 
-	fn resume(&mut self) {
-		self.debouncer.resume()
-	}
+	fn resume(&mut self) {}
 
 	fn receiver(&self) -> Receiver<VfsEvent> {
-		self.debouncer.receiver()
+		// Never called: Vfs::receiver() locks the watch mutex, not io.
+		let (tx, rx) = crossbeam_channel::unbounded();
+		drop(tx);
+		rx
 	}
 }

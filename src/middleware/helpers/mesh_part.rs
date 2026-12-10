@@ -1,7 +1,7 @@
 use anyhow::Result;
 use log::{debug, error, trace};
 use rbx_dom_weak::{types::Variant, ustr, InstanceBuilder, WeakDom};
-use roblox_install::RobloxStudio;
+use rbx_install::RobloxStudio;
 use std::{
 	collections::HashMap,
 	fs::{self, File},

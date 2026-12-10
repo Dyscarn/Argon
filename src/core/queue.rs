@@ -1,6 +1,7 @@
 use anyhow::{bail, Result};
 use colored::Colorize;
 use crossbeam_channel::{Receiver, Sender};
+use rmp_serde as rmps;
 use std::{collections::HashMap, sync::RwLock};
 
 use crate::{
@@ -31,8 +32,8 @@ struct Listener {
 
 #[derive(Debug)]
 struct Channel {
-	sender: Sender<Message>,
-	receiver: Receiver<Message>,
+	sender: Sender<Vec<u8>>,
+	receiver: Receiver<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -63,19 +64,21 @@ impl Queue {
 			let queues = read!(self.queues);
 			let sender = queues.get(&id).unwrap().sender.clone();
 
-			sender.send(message.into())?;
+			let bytes = rmps::to_vec(&message.into())?;
+			sender.send(bytes)?;
 
 			return Ok(());
 		}
 
 		let message: Message = message.into();
+		let bytes = rmps::to_vec(&message)?;
 		let mut did_push = false;
 
 		for listener in read!(self.listeners).iter() {
 			let queues = read!(self.queues);
 			let sender = queues.get(&listener.id).unwrap().sender.clone();
 
-			sender.send(message.clone())?;
+			sender.send(bytes.clone())?;
 
 			did_push = true;
 		}
@@ -107,7 +110,7 @@ impl Queue {
 
 		drop(queues);
 
-		Ok(receiver.recv().ok())
+		Ok(receiver.recv().ok().map(|bytes| rmps::from_slice(&bytes)).transpose()?)
 	}
 
 	pub fn get_timeout(&self, id: u32) -> Result<Option<Message>> {
@@ -120,7 +123,11 @@ impl Queue {
 
 		drop(queues);
 
-		Ok(receiver.recv_timeout(QUEUE_TIMEOUT).ok())
+		Ok(receiver
+			.recv_timeout(QUEUE_TIMEOUT)
+			.ok()
+			.map(|bytes| rmps::from_slice(&bytes))
+			.transpose()?)
 	}
 
 	pub fn get_change(&self, id: u32) -> Result<Message> {
@@ -134,7 +141,8 @@ impl Queue {
 		drop(queues);
 
 		Ok(loop {
-			if let Ok(message) = receiver.recv() {
+			if let Ok(bytes) = receiver.recv() {
+				let message: Message = rmps::from_slice(&bytes)?;
 				if message.is_change() {
 					break message;
 				}
@@ -147,7 +155,7 @@ impl Queue {
 			bail!("Already subscribed")
 		}
 
-		let (sender, receiver) = crossbeam_channel::unbounded();
+		let (sender, receiver) = crossbeam_channel::unbounded::<Vec<u8>>();
 		let channel = Channel { sender, receiver };
 
 		let listener = Listener {
@@ -173,7 +181,7 @@ impl Queue {
 			id += 1;
 		}
 
-		let (sender, receiver) = crossbeam_channel::unbounded();
+		let (sender, receiver) = crossbeam_channel::unbounded::<Vec<u8>>();
 		let channel = Channel { sender, receiver };
 
 		let listener = Listener {

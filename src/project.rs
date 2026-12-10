@@ -236,7 +236,7 @@ pub fn resolve(path: PathBuf) -> Result<PathBuf> {
 	}
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDetails {
 	version: String,

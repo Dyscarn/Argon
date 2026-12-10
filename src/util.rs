@@ -6,7 +6,7 @@ use json_formatter::JsonFormatter;
 use log::LevelFilter;
 use rbx_dom_weak::types::Variant;
 use rbx_reflection::{ClassTag, ReflectionDatabase};
-use roblox_install::RobloxStudio;
+use rbx_install::RobloxStudio;
 use serde::Serialize;
 use std::{env, path::PathBuf, process::Command};
 

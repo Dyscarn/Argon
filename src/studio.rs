@@ -1,5 +1,5 @@
 use anyhow::Result;
-use roblox_install::RobloxStudio;
+use rbx_install::RobloxStudio;
 use std::{
 	path::PathBuf,
 	process::{Command, Stdio},

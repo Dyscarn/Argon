@@ -332,7 +332,19 @@ impl AmbiguousValue {
 					let mut attributes = Attributes::new();
 
 					for (key, unresolved) in value {
-						attributes.insert(key, unresolved.resolve_unambiguous()?);
+						let raw_str = unresolved.as_str().map(|s| s.to_owned());
+						match unresolved.resolve_unambiguous() {
+							Ok(variant) => {
+								attributes.insert(key, variant);
+							}
+							Err(_) => {
+								// Preserve unresolvable values (e.g. curves stored as strings)
+								// instead of dropping the entire attributes object.
+								if let Some(s) = raw_str {
+									attributes.insert(key, s.into());
+								}
+							}
+						}
 					}
 
 					Ok(attributes.into())
@@ -537,6 +549,12 @@ impl AmbiguousValue {
 			AmbiguousValue::Bool(value) => Ok(value.into()),
 			AmbiguousValue::Number(value) => Ok(value.into()),
 			AmbiguousValue::String(value) => Ok(value.into()),
+			AmbiguousValue::NumberSequence(keypoints) => {
+				Ok(NumberSequence { keypoints }.into())
+			}
+			AmbiguousValue::ColorSequence(keypoints) => {
+				Ok(ColorSequence { keypoints }.into())
+			}
 			other => bail!("Cannot unambiguously resolve the value {other:?}"),
 		}
 	}
