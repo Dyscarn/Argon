@@ -11,7 +11,6 @@ use rbx_reflection::{DataType, PropertyDescriptor};
 use serde::{ser::SerializeSeq, Deserialize, Serialize, Serializer};
 use std::{borrow::Borrow, collections::HashMap, fmt::Write};
 
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use crate::{ext::PropertyDescriptorExt, util::get_reflection_database};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,12 +82,7 @@ impl UnresolvedValue {
 			}
 
 			Variant::BinaryString(binary) => {
-				let mut inner = HashMap::new();
-				inner.insert(
-					"BinaryString".to_owned(),
-					UnresolvedValue::Ambiguous(AmbiguousValue::String(BASE64.encode(binary))),
-				);
-				AmbiguousValue::Object(inner)
+				AmbiguousValue::String(String::from_utf8(binary.into_vec()).unwrap_or_default())
 			}
 
 			Variant::Bool(bool) => AmbiguousValue::Bool(bool),
@@ -560,26 +554,6 @@ impl AmbiguousValue {
 			}
 			AmbiguousValue::ColorSequence(keypoints) => {
 				Ok(ColorSequence { keypoints }.into())
-			}
-			AmbiguousValue::Object(obj) => {
-				// Handle tagged objects produced by the Roblox plugin:
-				// {"String": "value"} and {"BinaryString": "<base64>"}
-				if obj.len() == 1 {
-					if let Some((key, value)) = obj.into_iter().next() {
-						if key == "BinaryString" {
-							if let UnresolvedValue::Ambiguous(AmbiguousValue::String(b64)) = value {
-								let decoded = BASE64.decode(b64)
-									.map_err(|_| anyhow::anyhow!("Invalid base64 in BinaryString attribute"))?;
-								return Ok(Variant::BinaryString(decoded.into()));
-							}
-						} else if key == "String" {
-							if let UnresolvedValue::Ambiguous(AmbiguousValue::String(s)) = value {
-								return Ok(Variant::String(s));
-							}
-						}
-					}
-				}
-				bail!("Cannot unambiguously resolve the tagged object")
 			}
 			other => bail!("Cannot unambiguously resolve the value {other:?}"),
 		}

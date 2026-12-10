@@ -472,7 +472,7 @@ mod resolved_value {
 	fn binary_string() {
 		assert_eq(
 			from_variant(BinaryString::from("Hello, world!".as_bytes())),
-			json!({"BinaryString": "SGVsbG8sIHdvcmxkIQ=="}),
+			json!("Hello, world!"),
 		);
 	}
 

@@ -340,7 +340,6 @@ dependencies = [
  "anyhow",
  "approx",
  "backtrace",
- "base64 0.22.1",
  "chrono",
  "clap",
  "clap-verbosity-flag",
