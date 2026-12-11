@@ -86,6 +86,10 @@ pub struct Config {
 	pub changes_threshold: usize,
 	/// Maximum number of unsynced changes before showing a warning
 	pub max_unsynced_changes: usize,
+	/// When pasting/syncing a subtree with at least this many descendants,
+	/// automatically bundle it into a single `.rbxm` file instead of writing
+	/// each child as a loose file on disk. Set to `0` to disable.
+	pub auto_rbxm_threshold: usize,
 
 	/// Use .lua file extension instead of .luau when writing scripts
 	pub lua_extension: bool,
@@ -133,6 +137,7 @@ impl Default for Config {
 			move_to_bin: false,
 			changes_threshold: 5,
 			max_unsynced_changes: 10,
+			auto_rbxm_threshold: 50,
 
 			lua_extension: false,
 			ignore_line_endings: true,
